@@ -283,29 +283,49 @@ def test_gate_checks_yaml(gate):
     assert not gate.decide(bad).allowed
 
 
-def test_registry_serves_stale_copy_while_reloading():
-    import threading
+def test_registry_reloads_in_the_background():
     import time
     from schema_guard.flagsmith import Registry
 
-    gate_open = threading.Event()
-
-    class SlowClient:
+    class Client:
         calls = 0
 
         def projects(self):
-            SlowClient.calls += 1
-            if SlowClient.calls > 1:
-                gate_open.wait(5)   # the second load is slow
+            Client.calls += 1
             return [{"id": 1}]
 
         def features(self, pid):
             return [{"id": 8, "name": "c", "metadata": [{"id": 1, "field_value": json.dumps(SCHEMA)}]}]
 
-    reg = Registry(SlowClient(), ttl=0.01, background=True)
+    reg = Registry(Client(), ttl=0.2, background=True)
     assert reg.get(8).name == "c"            # first load is synchronous
-    time.sleep(0.05)
+    time.sleep(0.5)
+    assert Client.calls >= 3                 # the thread kept reloading with no writes coming in
     t = time.monotonic()
-    assert reg.get(8).name == "c"            # stale: answered from cache at once
-    assert time.monotonic() - t < 0.5
-    gate_open.set()
+    assert reg.get(8).name == "c"
+    assert time.monotonic() - t < 0.05       # and the write did not wait for a reload
+
+
+def test_registry_never_checks_against_a_copy_older_than_ttl():
+    # CI caught this: an idle gate, a schema attached straight in Flagsmith, then a bad write.
+    import time
+    from schema_guard.flagsmith import Registry
+
+    class Client:
+        schema_attached = False
+
+        def projects(self):
+            return [{"id": 1}]
+
+        def features(self, pid):
+            if Client.schema_attached:
+                time.sleep(0.3)              # listing every flag takes a while on a real instance
+            meta = [{"id": 1, "field_value": json.dumps(SCHEMA)}] if Client.schema_attached else []
+            return [{"id": 8, "name": "c", "metadata": meta}]
+
+    reg = Registry(Client(), ttl=0.05, background=True)
+    reg._thread = object()                   # the refresher has stalled: only the age check is left
+    assert reg.get(8) is None
+    Client.schema_attached = True
+    time.sleep(0.1)
+    assert reg.get(8) is not None

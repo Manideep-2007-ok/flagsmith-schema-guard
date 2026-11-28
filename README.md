@@ -18,7 +18,7 @@ checkout breaks a second later. Flagsmith users have asked for validation since 
 | Hackathon | WeMakeDevs × Flagsmith "Toggle Wars": Track 03 (build on open-source Flagsmith), Track 04 (agent skill) |
 | Runs on | Flagsmith 2.295.2, open source, self-hosted. Free plan, no Enterprise features |
 | Try it | `./demo/up.sh` (Docker only), then `./demo/try.sh` |
-| Tests | Run in CI against a real Flagsmith: every write path (15 tests) and the dashboard in a browser (2). Plus 37 offline tests |
+| Tests | Run in CI against a real Flagsmith: every write path (15 tests) and the dashboard in a browser (2). Plus 38 offline tests |
 | Agent skill | [`skills/flagsmith-safe-config-change`](skills/flagsmith-safe-config-change/SKILL.md) |
 
 ![Checking a value as you type in the Flagsmith dashboard](docs/live-check.png)
@@ -83,8 +83,9 @@ directly.
    the value editor of a guarded flag it shows the rules in one line and checks the value while you
    type, so you see `✗ max_items: 'ten' is not of type 'integer'` before you press save. The check
    runs with your own dashboard login: the guard answers only if Flagsmith says you can read the flag.
-   If a bad value is saved anyway, the refusal shows as a toast; Flagsmith itself would render that
-   error inside a tab you are not looking at.
+   If a bad value is saved anyway, the refusal shows as a toast. Flagsmith 2.295.2 renders that error
+   inside a tab you are not looking at; Flagsmith main fixed this after 2.295.2 shipped
+   ([Flagsmith#9090](https://github.com/Flagsmith/flagsmith/pull/9090)).
 4. **A backstop for writes it cannot see.** Django admin and file imports skip the API. With
    `SCHEMA_GUARD_SCAN_SECONDS` set, the guard re-checks every served value on a timer and reports to
    Flagsmith's Feature Health: the flag shows as Unhealthy, with the bad values listed, and turns
@@ -162,7 +163,7 @@ Every command except `serve` takes `--project` (id or name) and `--json`. Exit c
 | `FLAGSMITH_API_KEY` | | organisation API key; the Flagsmith CLI's `FLAGSMITH_API_KEY_<host>_<port>` works too |
 | `SCHEMA_GUARD_UPSTREAM` | `FLAGSMITH_API_URL` | where `serve` forwards to |
 | `SCHEMA_GUARD_PORT` | `8080` | |
-| `SCHEMA_GUARD_CACHE_SECONDS` | `5` | schema cache; a schema saved through the guard applies at once |
+| `SCHEMA_GUARD_CACHE_SECONDS` | `5` | oldest schema copy a write is checked against; a schema saved through the guard applies at once |
 | `SCHEMA_GUARD_SCAN_SECONDS` | `0` (off) | re-check every served value and report to Feature Health |
 | `SCHEMA_GUARD_ALLOW_IMPORTS` | off | let file imports through while flags are guarded |
 | `SCHEMA_GUARD_PROJECT` | all | limit the periodic scan to one project |
@@ -214,9 +215,11 @@ smaller blast radius, but it is the same kind of failure.
   imports are caught afterwards by `scan` and Feature Health, not prevented.
 - Schemas are recognised by content (a JSON object with `"$schema"` in the flag's metadata), because
   Flagsmith 2.295.2 returns HTTP 500 when an API key lists metadata field names.
-- The guard caches schemas for `SCHEMA_GUARD_CACHE_SECONDS` and reloads them in the background, so a
-  schema saved straight to Flagsmith (not through the guard) applies within that time. Measured on the
-  demo with 1,000 extra flags: a guarded write took about 0.5 s against 0.36 s direct.
+- The guard caches schemas and never checks a write against a copy older than
+  `SCHEMA_GUARD_CACHE_SECONDS`, so a schema saved straight to Flagsmith (not through the guard)
+  applies within that time. A background thread reloads the copy every half of that, so writes do not
+  wait for the reload; the cost is one listing of every flag per reload. Measured on the demo with
+  1,000 extra flags: a guarded write took about 0.5 s against 0.36 s direct.
 - Change requests (approval before publishing) are not in the open-source build, so the check happens on save.
 - Tested on Flagsmith 2.295.2. A write route added in a later version would pass unchecked until it is
   added here; `tests/test_live.py` is the thing to run after upgrading.

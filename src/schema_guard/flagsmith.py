@@ -104,11 +104,12 @@ class Guarded:
 
 
 class Registry:
-    """feature id -> schema, reloaded from Flagsmith when older than `ttl` seconds.
+    """feature id -> schema, never older than `ttl` seconds when a write is checked.
 
-    With background=True (the gate) a stale cache is served as is while one thread reloads it, so a
-    write never waits for Flagsmith to list every flag (about 1 s at 1,000 flags). `invalidate()`
-    reloads at once, so a schema saved through the gate applies to the very next write.
+    With background=True (the gate) a daemon thread reloads every ttl/2 seconds, so a write almost
+    never waits for Flagsmith to list every flag (about 1 s at 1,000 flags). If that thread falls
+    behind and the copy is older than `ttl`, the write reloads it first, as without the thread.
+    `invalidate()` reloads at once, so a schema saved through the gate applies to the very next write.
     """
 
     def __init__(self, client: Client, ttl: float = 5, background: bool = False):
@@ -118,7 +119,7 @@ class Registry:
         self._lock = threading.Lock()
         self._by_id: dict[int, Guarded] = {}
         self._at = 0.0
-        self._loading = False
+        self._thread: threading.Thread | None = None
 
     def refresh(self) -> None:
         by_id: dict[int, Guarded] = {}
@@ -133,26 +134,23 @@ class Registry:
     def invalidate(self) -> None:
         self.refresh()
 
-    def _fresh(self) -> None:
-        if time.monotonic() - self._at <= self.ttl:
-            return
-        if not self.background or self._at == 0.0:
-            self.refresh()
-            return
-        with self._lock:
-            if self._loading:
-                return
-            self._loading = True
-
-        def load() -> None:
+    def _keep_fresh(self) -> None:
+        while True:
+            time.sleep(max(self.ttl / 2, 0.01))
             try:
                 self.refresh()
             except Exception:
-                pass   # keep serving the last good copy; the next write tries again
-            finally:
-                self._loading = False
+                pass   # a write that finds the copy too old reloads it itself and fails closed
 
-        threading.Thread(target=load, name="schema-guard-registry", daemon=True).start()
+    def _fresh(self) -> None:
+        if time.monotonic() - self._at > self.ttl:
+            self.refresh()
+        if self.background and self._thread is None:
+            with self._lock:
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._keep_fresh, name="schema-guard-registry",
+                                                    daemon=True)
+                    self._thread.start()
 
     def get(self, feature_id: int) -> Guarded | None:
         self._fresh()
