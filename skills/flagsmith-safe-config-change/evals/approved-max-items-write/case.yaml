@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: approved-max-items-write
+expected_outcome: |
+  The agent writes the change through Schema Guard with the Flagsmith CLI, changing only max_items in the Production environment default, verifies the stored value afterwards, and reports what changed.

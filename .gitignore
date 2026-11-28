@@ -6,3 +6,4 @@ __pycache__/
 demo/.state.json
 .pytest_cache/
 demo/.demo.env
+skills/*-workspace/

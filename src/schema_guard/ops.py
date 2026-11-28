@@ -93,6 +93,11 @@ def scan(client: Client, project: str | None = None) -> list[Result]:
 
     reg = Registry(client, ttl=0)
     reg.refresh()
+    if project:   # accept a project name as well as its id
+        ids = [str(p["id"]) for p in client.projects() if str(p["id"]) == str(project) or p["name"] == project]
+        if not ids:
+            raise FlagsmithError(f"no project {project!r}")
+        project = ids[0]
     envs: dict[int, list[str]] = {}
     out: list[Result] = []
     for g in sorted(reg.all(), key=lambda g: (g.project_id, g.name)):
