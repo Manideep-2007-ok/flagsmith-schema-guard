@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .gate import Gate
 from .rules import parse
+from .validate import check
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade", "host", "content-length", "accept-encoding"}
@@ -27,6 +28,24 @@ def make_handler(gate: Gate, upstream: str, on_refuse=None):
     up = urlsplit(upstream)
     conn_cls = http.client.HTTPSConnection if up.scheme == "https" else http.client.HTTPConnection
     notice = files("schema_guard").joinpath("notice.js").read_bytes()
+    allowed: dict[tuple[str, int], float] = {}   # (credential, feature) -> when Flagsmith said it may read it
+
+    def may_read(auth: str, guarded) -> bool:
+        """Ask Flagsmith whether this dashboard login can read the flag; cached for a minute."""
+        key = (auth, guarded.feature_id)
+        if time.monotonic() - allowed.get(key, -1e9) < 60:
+            return True
+        try:
+            c = conn_cls(up.hostname, up.port, timeout=15)
+            c.request("GET", f"/api/v1/projects/{guarded.project_id}/features/{guarded.feature_id}/",
+                      headers={"Authorization": auth, "Host": up.netloc})
+            ok = c.getresponse().status == 200
+            c.close()
+        except OSError:
+            return False
+        if ok:
+            allowed[key] = time.monotonic()
+        return ok
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -62,6 +81,8 @@ def make_handler(gate: Gate, upstream: str, on_refuse=None):
                                                 ("Cache-Control", "no-cache")])
             if self.path.split("?")[0] == "/__schema-guard/health":
                 return self._send(200, b'{"status":"ok"}', [("Content-Type", "application/json")])
+            if self.path.split("?")[0] == "/__schema-guard/check" and self.command == "POST":
+                return self._live_check(body)
             write = parse(self.command, self.path, body)
             if write:
                 try:
@@ -82,6 +103,26 @@ def make_handler(gate: Gate, upstream: str, on_refuse=None):
                     return self._send(400, out, [("Content-Type", "application/json"),
                                                  ("X-Schema-Guard", "refused")])
             self._forward(body, write)
+
+        def _live_check(self, body: bytes | None) -> None:
+            """The dashboard's check-as-you-type: {"feature": id, "value": "..."} -> ok / problem."""
+            def reply(code: int, data: dict) -> None:
+                self._send(code, json.dumps(data).encode(), [("Content-Type", "application/json"),
+                                                             ("Cache-Control", "no-store")])
+            try:
+                req = json.loads(body or b"{}")
+                fid = int(req["feature"])
+            except (ValueError, KeyError, TypeError):
+                return reply(400, {"detail": "expected {\"feature\": id, \"value\": ...}"})
+            g = gate.registry.get(fid)
+            auth = self.headers.get("Authorization", "")
+            if g is None:
+                return reply(200, {"guarded": False})
+            if not auth or not may_read(auth, g):
+                return reply(403, {"detail": "not allowed to read this flag"})
+            problem = check(req.get("value"), g.schema)
+            return reply(200, {"guarded": True, "flag": g.name, "ok": problem is None, "problem": problem,
+                               "schema": g.schema})
 
         def _forward(self, body: bytes | None, write) -> None:
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}

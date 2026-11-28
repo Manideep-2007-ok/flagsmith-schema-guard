@@ -48,8 +48,12 @@ def merge(a: dict, b: dict) -> dict:
     return {"anyOf": [a, b]}
 
 
-def parse_stored(value: object) -> object:
-    """Remote config stored as a string that holds JSON is described as that JSON."""
+def parse_stored(value: object, fmt: str = "json") -> object:
+    """Remote config stored as a string that holds JSON (or YAML/TOML) is described as that document."""
+    if isinstance(value, str) and fmt in ("yaml", "toml"):
+        from .validate import parse_text
+        doc, err = parse_text(value, fmt)
+        return value if err else doc
     if isinstance(value, str) and value.strip()[:1] in ("{", "["):
         try:
             return json.loads(value)
@@ -58,9 +62,10 @@ def parse_stored(value: object) -> object:
     return value
 
 
-def infer(values: list[object]) -> dict:
+def infer(values: list[object], fmt: str = "json") -> dict:
     schema: dict | None = None
     for v in values:
-        s = _of(parse_stored(v))
+        s = _of(parse_stored(v, fmt))
         schema = s if schema is None else merge(schema, s)
-    return {"$schema": DRAFT, **(schema or {})}
+    head = {"$schema": DRAFT} | ({"x-format": fmt} if fmt != "json" else {})
+    return head | (schema or {})

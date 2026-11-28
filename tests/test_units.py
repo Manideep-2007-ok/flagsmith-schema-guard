@@ -246,3 +246,38 @@ def test_gate_checks_new_schema_and_initial_value(gate):
                              b({"name": "n", "initial_value": GOOD, "metadata": meta}))).allowed
     broken = [{"model_field": 1, "field_value": json.dumps({"$schema": DRAFT, "type": "nope"})}]
     assert not gate.decide(parse("POST", "/api/v1/projects/1/features/", b({"name": "n", "metadata": broken}))).allowed
+
+
+# -- YAML and TOML values -----------------------------------------------------------------------
+
+YAML_SCHEMA = dict(SCHEMA, **{"x-format": "yaml"})
+TOML_SCHEMA = dict(SCHEMA, **{"x-format": "toml"})
+
+
+def test_yaml_values():
+    assert check("currency: EUR\nmax_items: 3\n", YAML_SCHEMA) is None
+    assert "GBP" in check("currency: GBP\nmax_items: 3\n", YAML_SCHEMA)
+    assert check("currency: [EUR\n", YAML_SCHEMA).startswith("is not valid YAML")
+
+
+def test_toml_values():
+    assert check('currency = "INR"\nmax_items = 7\n', TOML_SCHEMA) is None
+    assert "maximum" in check('currency = "INR"\nmax_items = 70\n', TOML_SCHEMA)
+    assert check("currency = \n", TOML_SCHEMA).startswith("is not valid TOML")
+
+
+def test_unknown_format_is_a_bad_schema():
+    assert "x-format" in check_schema(dict(SCHEMA, **{"x-format": "xml"}))
+
+
+def test_infer_yaml():
+    s = infer(["currency: USD\nmax_items: 10\n", "currency: EUR\nmax_items: 3\n"], "yaml")
+    assert s["x-format"] == "yaml" and s["properties"]["max_items"] == {"type": "integer"}
+    assert check("currency: INR\nmax_items: 1\n", s) is None
+
+
+def test_gate_checks_yaml(gate):
+    gate.registry.g[8].schema = YAML_SCHEMA
+    bad = parse("PUT", "/api/v1/environments/abc/featurestates/1/",
+                b({"feature": 8, "feature_state_value": "currency: GBP\nmax_items: 3\n"}))
+    assert not gate.decide(bad).allowed

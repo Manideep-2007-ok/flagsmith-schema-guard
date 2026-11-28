@@ -118,7 +118,7 @@ def cmd_infer(args) -> int:
     if not values:
         print(f"{args.flag} has no values to learn from.", file=sys.stderr)
         return EXIT_INVALID
-    print(json.dumps(infer(values), indent=2))
+    print(json.dumps(infer(values, args.format), indent=2))
     return EXIT_OK
 
 
@@ -183,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
         if name == "set":
             s.add_argument("schema", help="schema file, or - for stdin")
             s.add_argument("--force", action="store_true", help="save even if current values break it")
+        if name == "infer":
+            s.add_argument("--format", choices=["json", "yaml", "toml"], default="json",
+                           help="the values are JSON (default), YAML or TOML text")
         if name == "check":
             s.add_argument("value", help="the candidate value, or - for stdin")
         s.add_argument("--project")

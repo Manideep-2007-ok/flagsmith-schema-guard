@@ -3,11 +3,37 @@
 from __future__ import annotations
 
 import json
+import tomllib
 
 import jsonschema
+import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
 _STRUCTURED = {"object", "array"}
+# Flagsmith's editor offers .json, .yaml and .toml for string values. A schema says which one its
+# values are written in with "x-format" (default json); the schema then describes the parsed document.
+FORMAT_KEY = "x-format"
+FORMATS = ("json", "yaml", "toml")
+
+
+def parse_text(text: str, fmt: str) -> tuple[object, str | None]:
+    """Parse a stored string in the given format. Returns (document, error)."""
+    if fmt == "yaml":
+        try:
+            return yaml.safe_load(text), None
+        except yaml.YAMLError as e:
+            mark = getattr(e, "problem_mark", None)
+            where = f", line {mark.line + 1} column {mark.column + 1}" if mark else ""
+            return None, f"is not valid YAML ({getattr(e, 'problem', None) or e}{where})"
+    if fmt == "toml":
+        try:
+            return tomllib.loads(text), None
+        except tomllib.TOMLDecodeError as e:
+            return None, f"is not valid TOML ({e})"
+    try:
+        return json.loads(text), None
+    except ValueError as e:
+        return None, f"is not valid JSON ({e.msg}, line {e.lineno} column {e.colno})"
 
 
 def _types(schema: dict) -> set[str]:
@@ -27,13 +53,13 @@ def coerce(value: object, schema: dict) -> tuple[object, str | None]:
     Returns (value, error).
     """
     types = _types(schema)
+    fmt = schema.get(FORMAT_KEY, "json")
     if isinstance(value, str):
         stripped = value.strip()
+        if fmt in ("yaml", "toml"):
+            return parse_text(value, fmt)
         if types & _STRUCTURED or (not types and stripped[:1] in ("{", "[")):
-            try:
-                return json.loads(value), None
-            except ValueError as e:
-                return None, f"is not valid JSON ({e.msg}, line {e.lineno} column {e.colno})"
+            return parse_text(value, "json")
         if types and types <= {"integer", "number"}:
             try:
                 return (int(stripped) if "integer" in types and stripped.lstrip("-").isdigit()
@@ -71,4 +97,6 @@ def check_schema(schema: object) -> str | None:
         Draft202012Validator.check_schema(schema)
     except jsonschema.exceptions.SchemaError as e:
         return f"not a valid JSON Schema: {e.message}"
+    if schema.get(FORMAT_KEY, "json") not in FORMATS:
+        return f'not a valid JSON Schema: "{FORMAT_KEY}" must be one of {", ".join(FORMATS)}'
     return None

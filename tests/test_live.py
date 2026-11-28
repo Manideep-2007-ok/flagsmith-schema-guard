@@ -241,3 +241,16 @@ def test_reads_and_unguarded_flags_pass(stack):
                  if r["feature"] not in (stack["feat"]["id"], stack["mv"]["id"]))
     ok(GATE, "PATCH", f"api/v1/environments/{stack['ek']}/featurestates/{other['id']}/",
        {"enabled": other["enabled"]})
+
+
+def test_dashboard_live_check(stack):
+    fid = stack["feat"]["id"]
+    out = ok(GATE, "POST", "__schema-guard/check", {"feature": fid, "value": BAD})
+    assert out["guarded"] and not out["ok"] and "GBP" in out["problem"]
+    assert ok(GATE, "POST", "__schema-guard/check", {"feature": fid, "value": GOOD})["ok"]
+    req = urllib.request.Request(f"{GATE}/__schema-guard/check", method="POST",
+                                 data=json.dumps({"feature": fid, "value": GOOD}).encode(),
+                                 headers={"Authorization": "Api-Key not-a-key"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=30)
+    assert e.value.code == 403   # only someone who can read the flag may check against its schema

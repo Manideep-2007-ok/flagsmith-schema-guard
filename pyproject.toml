@@ -5,7 +5,7 @@ description = "Keep broken remote config out of self-hosted Flagsmith: JSON Sche
 readme = "README.md"
 license = "BSD-3-Clause"
 requires-python = ">=3.11"
-dependencies = ["jsonschema>=4.20"]
+dependencies = ["jsonschema>=4.20", "pyyaml>=6"]
 
 [project.scripts]
 schema-guard = "schema_guard.cli:main"

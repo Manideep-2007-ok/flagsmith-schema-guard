@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-format": "yaml",
+  "title": "Shipping zones, written as YAML in the Flagsmith editor",
+  "type": "object",
+  "required": ["zones"],
+  "properties": {
+    "zones": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "days"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "days": {"type": "integer", "minimum": 1, "maximum": 30}
+        }
+      }
+    }
+  }
+}

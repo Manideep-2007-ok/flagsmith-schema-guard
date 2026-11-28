@@ -27,6 +27,8 @@ FLAGS = [
     ("checkout_config", json.dumps(CHECKOUT), "Checkout settings the shop reads on every page load."),
     ("promo_banner", "Free shipping on orders over $50", "Banner above the checkout."),
     ("discount_percent", 10, "Site-wide discount in percent."),
+    ("shipping_zones", "zones:\n  - name: Domestic\n    days: 3\n  - name: International\n    days: 10\n",
+     "Delivery estimates per zone (YAML)."),
 ]
 
 
@@ -110,7 +112,7 @@ def main() -> None:
              "environment_key": prod["api_key"], "master_api_key": key["key"]}
     private(STATE, json.dumps(state, indent=2))
     private(ENV_OUT, f"FLAGSMITH_API_KEY={key['key']}\nSHOP_ENVIRONMENT_KEY={prod['api_key']}\n")
-    print(f"Seeded: project Storefront ({pid}), 3 guarded flags, Production key {prod['api_key']}.")
+    print(f"Seeded: project Storefront ({pid}), 4 guarded flags, Production key {prod['api_key']}.")
 
 
 if __name__ == "__main__":

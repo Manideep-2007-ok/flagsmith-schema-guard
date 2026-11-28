@@ -1,6 +1,7 @@
-// Schema Guard: show refused saves in the Flagsmith dashboard.
-// Flagsmith 2.295.2 renders a value-save error inside the hidden "Segment Overrides" tab, so a refusal
-// would otherwise look like nothing happened. This watches API responses for the gate's header.
+// Schema Guard in the Flagsmith dashboard.
+// 1. Checks the value as you type, under each value editor of a guarded flag, and shows its rules.
+// 2. Shows refused saves: Flagsmith 2.295.2 renders a value-save error inside the hidden "Segment
+//    Overrides" tab, so a refusal would otherwise look like nothing happened.
 (function () {
   if (window.__schemaGuard) return;
   window.__schemaGuard = true;
@@ -31,15 +32,29 @@
     try { show(JSON.parse(text).detail); } catch (e) { show('The value does not match this flag’s schema.'); }
   }
 
+  // The dashboard's own login header, so the live check runs with the viewer's permissions.
+  var auth = null;
+  function remember(headers) {
+    if (!headers) return;
+    var v = typeof headers.get === 'function' ? headers.get('Authorization') : (headers.Authorization || headers.authorization);
+    if (v) auth = v;
+  }
+
   var origFetch = window.fetch;
   if (origFetch) {
-    window.fetch = function () {
+    window.fetch = function (input, init) {
+      try { remember(init && init.headers); if (input && input.headers) remember(input.headers); } catch (e) {}
       return origFetch.apply(this, arguments).then(function (res) {
         if (res.headers && res.headers.get('x-schema-guard') === 'refused') res.clone().text().then(handle);
         return res;
       });
     };
   }
+  var origSet = XMLHttpRequest.prototype.setRequestHeader;
+  XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+    if (String(k).toLowerCase() === 'authorization') auth = v;
+    return origSet.apply(this, arguments);
+  };
   var origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function () {
     this.addEventListener('load', function () {
@@ -47,4 +62,104 @@
     });
     return origOpen.apply(this, arguments);
   };
+
+  // ---- check as you type ------------------------------------------------------------------
+  function describe(s) {
+    if (!s || typeof s !== 'object') return '';
+    if (s.enum) return s.enum.join(' | ');
+    if (s.const !== undefined) return String(s.const);
+    var t = Array.isArray(s.type) ? s.type.join(' or ') : (s.type || '');
+    var lo = s.minimum, hi = s.maximum;
+    if (t === 'integer' || t === 'number') {
+      if (lo !== undefined && hi !== undefined) return t + ' ' + lo + '–' + hi;
+      if (lo !== undefined) return t + ' ≥ ' + lo;
+      if (hi !== undefined) return t + ' ≤ ' + hi;
+      return t;
+    }
+    if (t === 'string') {
+      var parts = ['text'];
+      if (s.maxLength !== undefined) parts.push('up to ' + s.maxLength + ' chars');
+      if (s.pattern) parts.push('matching ' + s.pattern);
+      if (s.format) parts.push(s.format);
+      return parts.join(', ');
+    }
+    if (t === 'array') {
+      var inner = describe(s.items);
+      return 'list' + (inner ? ' of ' + inner : '');
+    }
+    if (t === 'object' && s.properties) {
+      var keys = Object.keys(s.properties);
+      var req = s.required || [];
+      return keys.slice(0, 6).map(function (k) {
+        return k + (req.indexOf(k) >= 0 ? '' : '?') + ': ' + describe(s.properties[k]);
+      }).join(' · ') + (keys.length > 6 ? ' · …' : '');
+    }
+    return t;
+  }
+
+  var C = { ok: '#30a46c', bad: '#e5484d', muted: '#8b8d98' };
+  function featureId() {
+    var m = /[?&]feature=(\d+)/.exec(location.search);
+    return m ? m[1] : null;
+  }
+  function editorValue(ed) {
+    var ta = ed.querySelector('textarea');
+    if (ta) return ta.value;
+    var code = ed.querySelector('code, pre');
+    return code ? code.textContent : null;
+  }
+
+  function run(ed, line, fid, value) {
+    var key = fid + '\u0000' + value;
+    if (line.__key === key) return;
+    line.__key = key;
+    clearTimeout(line.__timer);   // one timer per editor: a flag can have several editors open
+    line.__timer = setTimeout(function () {
+      var h = { 'Content-Type': 'application/json' };
+      if (auth) h.Authorization = auth;
+      origFetch('/__schema-guard/check', { method: 'POST', headers: h,
+        body: JSON.stringify({ feature: Number(fid), value: value }) })
+        .then(function (r) {
+          if (!r.ok) { line.__key = null; return null; }   // e.g. login header not seen yet: retry
+          return r.json();
+        })
+        .then(function (d) { paint(line, d); })
+        .catch(function () {});
+    }, 350);
+  }
+
+  function paint(line, d) {
+    if (!d || !d.guarded) { line.style.display = 'none'; return; }
+    line.style.display = 'block';
+    var status = line.querySelector('[data-sg=status]');
+    var rules = line.querySelector('[data-sg=rules]');
+    status.textContent = d.ok ? '✓ Matches the schema' : '✗ ' + d.problem;
+    status.style.color = d.ok ? C.ok : C.bad;
+    var why = d.schema.title || d.schema.description;
+    rules.textContent = 'Schema Guard: ' + describe(d.schema) +
+      (d.schema['x-format'] && d.schema['x-format'] !== 'json' ? ' (' + d.schema['x-format'].toUpperCase() + ')' : '') +
+      (why ? ' — ' + why : '');
+  }
+
+  function scan() {
+    var fid = featureId();
+    if (!fid) return;
+    var eds = document.querySelectorAll('.value-editor');
+    for (var i = 0; i < eds.length; i++) {
+      var ed = eds[i];
+      var line = ed.nextElementSibling;
+      if (!line || !line.hasAttribute('data-schema-guard')) {
+        line = document.createElement('div');
+        line.setAttribute('data-schema-guard', '');
+        line.setAttribute('aria-live', 'polite');
+        line.style.cssText = 'display:none;margin-top:6px;font:13px/1.45 system-ui,sans-serif';
+        line.innerHTML = '<div data-sg="status" style="font-weight:600"></div>' +
+          '<div data-sg="rules" style="color:' + C.muted + ';margin-top:2px"></div>';
+        ed.parentNode.insertBefore(line, ed.nextSibling);
+      }
+      var v = editorValue(ed);
+      if (v !== null) run(ed, line, fid, v);
+    }
+  }
+  setInterval(scan, 400);
 })();

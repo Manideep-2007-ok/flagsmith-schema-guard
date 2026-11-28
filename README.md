@@ -19,7 +19,7 @@ checkout breaks a second later. Flagsmith users have asked for validation since 
 | Tests | 14 write paths tested against a live Flagsmith, 31 offline tests |
 | Agent skill | [`skills/flagsmith-safe-config-change`](skills/flagsmith-safe-config-change/SKILL.md) |
 
-![The Flagsmith dashboard refusing an invalid value](docs/refused.png)
+![Checking a value as you type in the Flagsmith dashboard](docs/live-check.png)
 
 ## Try it in two minutes
 
@@ -30,7 +30,7 @@ You need Docker.
 ```
 
 That starts Flagsmith 2.295.2, puts Schema Guard in front of it, and seeds an "Acme" organisation with
-three remote-config flags, a segment override and an identity override, each flag with a schema. It
+four remote-config flags (one written in YAML), a segment override and an identity override, each flag with a schema. It
 also starts Acme Coffee, a small shop that reads its checkout settings with the official Flagsmith
 Python SDK.
 
@@ -77,9 +77,12 @@ directly.
 2. **Every write is checked.** The guard knows each route that can store a flag value (table below),
    pulls the values out of the request and checks them against the flag's schema. Invalid: HTTP 400
    with one sentence saying where and what. Valid, or a flag without a schema: forwarded untouched.
-3. **The dashboard shows why.** Flagsmith's dashboard renders a 400 on a value save inside a tab you
-   are not looking at, so the guard adds a small script to the dashboard page that shows the refusal
-   as a toast (screenshot above).
+3. **The dashboard checks as you type.** The guard adds a small script to the dashboard page. Under
+   the value editor of a guarded flag it shows the rules in one line and checks the value while you
+   type, so you see `✗ max_items: 'ten' is not of type 'integer'` before you press save. The check
+   runs with your own dashboard login: the guard answers only if Flagsmith says you can read the flag.
+   If a bad value is saved anyway, the refusal shows as a toast; Flagsmith itself would render that
+   error inside a tab you are not looking at.
 4. **A backstop for writes it cannot see.** Django admin and file imports skip the API. With
    `SCHEMA_GUARD_SCAN_SECONDS` set, the guard re-checks every served value on a timer and reports to
    Flagsmith's Feature Health: the flag shows as Unhealthy, with the bad values listed, and turns
@@ -125,6 +128,13 @@ Or as a container: `docker build -t schema-guard .`, run with `SCHEMA_GUARD_UPST
 `FLAGSMITH_API_KEY` set. To make it the only door, publish the guard on the address people use and keep
 Flagsmith's own port private. SDK traffic can go to either.
 
+### YAML and TOML values
+
+Flagsmith's editor lets you write a string value as JSON, YAML or TOML. Add `"x-format": "yaml"` (or
+`"toml"`) to the schema and the value is parsed as that format before it is checked; the rest of the
+schema describes the parsed document. `schema-guard infer <flag> --format yaml` drafts one. The demo's
+`shipping_zones` flag is written this way.
+
 ### Commands
 
 | Command | What it does | Changes anything |
@@ -133,7 +143,7 @@ Flagsmith's own port private. SDK traffic can go to either.
 | `set <flag> <file\|->` | attach a schema; refuses if live values break it (`--force` saves anyway) | yes |
 | `show <flag>` | print the schema | no |
 | `remove <flag>` | remove the schema | yes |
-| `infer <flag>` | draft a schema from every value the flag serves | no |
+| `infer <flag> [--format yaml\|toml]` | draft a schema from every value the flag serves | no |
 | `check <flag> <value\|->` | dry-run a value; exit 1 if invalid | no |
 | `scan [--report-health]` | check every value every guarded flag serves; exit 1 if any are invalid; optionally report to Feature Health | only Feature Health events |
 
