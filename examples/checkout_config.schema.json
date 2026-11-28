@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "checkout_config",
+  "type": "object",
+  "required": ["currency", "max_items"],
+  "properties": {
+    "currency": {"enum": ["USD", "EUR", "INR"]},
+    "max_items": {"type": "integer", "minimum": 1, "maximum": 50}
+  },
+  "additionalProperties": false
+}
