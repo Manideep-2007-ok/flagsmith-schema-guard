@@ -78,6 +78,37 @@ def _model_field_id(client: Client, org_id: int) -> int:
                          f"(HTTP {code}: {str(field)[:160]})")
 
 
+@dataclass
+class Result:
+    project_id: int
+    flag: str
+    environment: str
+    where: str
+    problem: str | None
+
+
+def scan(client: Client, project: str | None = None) -> list[Result]:
+    """Check every value that every guarded flag serves today."""
+    from .flagsmith import Registry
+
+    reg = Registry(client, ttl=0)
+    reg.refresh()
+    envs: dict[int, list[str]] = {}
+    out: list[Result] = []
+    for g in sorted(reg.all(), key=lambda g: (g.project_id, g.name)):
+        if project and str(g.project_id) != str(project):
+            continue
+        f = find_feature(client, g.name, str(g.project_id))
+        if g.project_id not in envs:
+            envs[g.project_id] = [e["name"] for e in client.environments(g.project_id)]
+        for s in stored_values(client, f):
+            p = check(s.value, g.schema)
+            # A variant is shared by every environment of the project.
+            for env in envs[g.project_id] if s.environment == "all" else [s.environment]:
+                out.append(Result(g.project_id, g.name, env, s.where, p))
+    return out
+
+
 def violations(schema: dict, values: list[Stored]) -> list[tuple[Stored, str]]:
     return [(s, p) for s in values if (p := check(s.value, schema))]
 

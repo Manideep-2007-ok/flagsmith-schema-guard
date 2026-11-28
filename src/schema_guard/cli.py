@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from .flagsmith import Client, FlagsmithError, Registry, schema_from_metadata
 from .infer import infer
-from .ops import find_feature, remove_schema, set_schema, stored_values, violations
+from .ops import find_feature, remove_schema, scan, set_schema, stored_values
 from .validate import check
 
 EXIT_OK, EXIT_INVALID, EXIT_ERROR = 0, 1, 2
@@ -47,8 +47,34 @@ def cmd_serve(args) -> int:
     registry = Registry(client, ttl=float(os.environ.get("SCHEMA_GUARD_CACHE_SECONDS", "5")))
     registry.refresh()
     allow = os.environ.get("SCHEMA_GUARD_ALLOW_IMPORTS", "") in ("1", "true", "yes")
+    every = float(os.environ.get("SCHEMA_GUARD_SCAN_SECONDS", "0"))
+    if every > 0:
+        _start_watch(client_from_env(upstream), every, args.project)
     serve(Gate(client, registry, allow_opaque=allow), upstream, args.host, args.port)
     return EXIT_OK
+
+
+def _start_watch(client: Client, every: float, project: str | None) -> None:
+    """Re-scan every `every` seconds and mirror the result into Flagsmith's Feature Health."""
+    import threading
+    import time
+
+    from .health import HealthReporter
+    from .server import log
+
+    reporter = HealthReporter(client)
+
+    def loop() -> None:
+        while True:
+            try:
+                results = scan(client, project)
+                for flag, env, status in reporter.report(results):
+                    log("health", flag=flag, environment=env, status=status)
+            except Exception as e:  # keep watching; Flagsmith may be restarting
+                log("error", during="scan", error=repr(e))
+            time.sleep(every)
+
+    threading.Thread(target=loop, name="schema-guard-scan", daemon=True).start()
 
 
 def cmd_set(args) -> int:
@@ -112,28 +138,26 @@ def cmd_check(args) -> int:
 
 
 def cmd_scan(args) -> int:
-    """Check every value that guarded flags serve today. Exit 1 if any break their schema."""
+    """Check every value guarded flags serve today. Exit 1 if any break their schema."""
     c = client_from_env()
-    reg = Registry(c, ttl=0)
-    reg.refresh()
-    rows, bad = [], 0
-    for g in sorted(reg.all(), key=lambda g: g.name):
-        if args.project and str(g.project_id) != str(args.project):
-            continue
-        f = find_feature(c, g.name, str(g.project_id))
-        for s, p in [(s, check(s.value, g.schema)) for s in stored_values(c, f)]:
-            rows.append({"flag": g.name, "environment": s.environment, "where": s.where, "ok": p is None,
-                         "problem": p})
-            bad += p is not None
+    results = scan(c, args.project)
+    bad = sum(r.problem is not None for r in results)
+    sent = []
+    if args.report_health:
+        from .health import HealthReporter
+        sent = HealthReporter(c).report(results)
     if args.json:
-        print(json.dumps({"checked": len(rows), "invalid": bad, "results": rows}, indent=2))
+        print(json.dumps({"checked": len(results), "invalid": bad, "health_events": sent,
+                          "results": [vars(r) | {"ok": r.problem is None} for r in results]}, indent=2))
     else:
-        flags = len({r["flag"] for r in rows})
-        for r in rows:
-            if not r["ok"] or args.verbose:
-                mark = "ok " if r["ok"] else "BAD"
-                print(f"{mark} {r['flag']:<28} {r['environment']:<14} {r['where']:<22} {r['problem'] or ''}")
-        print(f"{len(rows)} value(s) across {flags} guarded flag(s): {bad} invalid.")
+        for r in results:
+            if r.problem or args.verbose:
+                mark = "ok " if r.problem is None else "BAD"
+                print(f"{mark} {r.flag:<24} {r.environment:<12} {r.where:<26} {r.problem or ''}")
+        flags = len({(r.project_id, r.flag) for r in results})
+        print(f"{len(results)} value(s) across {flags} guarded flag(s): {bad} invalid.")
+        for flag, env, status in sent:
+            print(f"Feature Health: {flag} in {env} is now {status}.")
     return EXIT_INVALID if bad else EXIT_OK
 
 
@@ -145,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--upstream", help="Flagsmith URL (default: SCHEMA_GUARD_UPSTREAM or FLAGSMITH_API_URL)")
     s.add_argument("--host", default=os.environ.get("SCHEMA_GUARD_HOST", "0.0.0.0"))
     s.add_argument("--port", type=int, default=int(os.environ.get("SCHEMA_GUARD_PORT", "8080")))
+    s.add_argument("--project", default=os.environ.get("SCHEMA_GUARD_PROJECT"),
+                   help="only scan this project (for SCHEMA_GUARD_SCAN_SECONDS)")
     s.set_defaults(fn=cmd_serve)
 
     for name, fn, help_ in [("set", cmd_set, "attach a JSON Schema to a flag"),
@@ -167,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--project")
     s.add_argument("--json", action="store_true")
     s.add_argument("-v", "--verbose", action="store_true", help="also list values that pass")
+    s.add_argument("--report-health", action="store_true",
+                   help="mark flags Unhealthy (or Healthy again) in Flagsmith's Feature Health")
     s.set_defaults(fn=cmd_scan)
 
     args = p.parse_args(argv)
