@@ -8,6 +8,7 @@ SG_CHROMIUM=/usr/bin/chromium uses an installed Chromium instead.
 
 import json
 import os
+import re
 import urllib.request
 from pathlib import Path
 
@@ -74,4 +75,8 @@ def test_identity_override_editor_is_checked_too(page):
     page.goto(f"{ENV}/users")
     page.get_by_text("priya").first.click()
     page.get_by_text("checkout_config").first.click()
-    sync_api.expect(page.locator(LINE).first).to_contain_text("✓ Matches the schema", timeout=20000)
+    line = page.locator(LINE).first
+    # Priya's stored value may be the bad one try.sh step 4 writes straight to Flagsmith; either way
+    # the editor must show a verdict and the schema's rules.
+    sync_api.expect(line).to_have_text(re.compile(r"^(✓ Matches the schema|✗ max_items)"), timeout=20000)
+    sync_api.expect(line).to_contain_text("currency: USD | EUR | INR")
