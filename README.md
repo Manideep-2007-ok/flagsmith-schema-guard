@@ -1,5 +1,7 @@
 # Flagsmith Schema Guard
 
+[![CI](https://github.com/Manideep-2007-ok/flagsmith-schema-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Manideep-2007-ok/flagsmith-schema-guard/actions/workflows/ci.yml)
+
 Put a JSON Schema on a Flagsmith flag, and any value that breaks it is refused before it is saved:
 from the dashboard, the API, the Flagsmith CLI, segment and identity overrides, variants, v2 versions.
 
@@ -16,7 +18,7 @@ checkout breaks a second later. Flagsmith users have asked for validation since 
 | Hackathon | WeMakeDevs × Flagsmith "Toggle Wars": Track 03 (build on open-source Flagsmith), Track 04 (agent skill) |
 | Runs on | Flagsmith 2.295.2, open source, self-hosted. Free plan, no Enterprise features |
 | Try it | `./demo/up.sh` (Docker only), then `./demo/try.sh` |
-| Tests | 14 write paths tested against a live Flagsmith, 31 offline tests |
+| Tests | 15 tests against a live Flagsmith (every write path, run in CI), 36 offline tests |
 | Agent skill | [`skills/flagsmith-safe-config-change`](skills/flagsmith-safe-config-change/SKILL.md) |
 
 ![Checking a value as you type in the Flagsmith dashboard](docs/live-check.png)
