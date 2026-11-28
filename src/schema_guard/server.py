@@ -111,10 +111,14 @@ def make_handler(gate: Gate, upstream: str, on_refuse=None):
                                                              ("Cache-Control", "no-store")])
             try:
                 req = json.loads(body or b"{}")
-                fid = int(req["feature"])
+                if "feature" in req:
+                    g = gate.registry.get(int(req["feature"]))
+                else:   # identity pages name the flag but not its id
+                    pid, name = int(req["project"]), str(req["name"])
+                    g = next((x for x in gate.registry.all() if x.project_id == pid and x.name == name), None)
             except (ValueError, KeyError, TypeError):
-                return reply(400, {"detail": "expected {\"feature\": id, \"value\": ...}"})
-            g = gate.registry.get(fid)
+                return reply(400, {"detail": "expected {\"feature\": id} or {\"project\": id, \"name\": flag}"
+                                             " with \"value\""})
             auth = self.headers.get("Authorization", "")
             if g is None:
                 return reply(200, {"guarded": False})

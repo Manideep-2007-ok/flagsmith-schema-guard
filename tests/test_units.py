@@ -281,3 +281,31 @@ def test_gate_checks_yaml(gate):
     bad = parse("PUT", "/api/v1/environments/abc/featurestates/1/",
                 b({"feature": 8, "feature_state_value": "currency: GBP\nmax_items: 3\n"}))
     assert not gate.decide(bad).allowed
+
+
+def test_registry_serves_stale_copy_while_reloading():
+    import threading
+    import time
+    from schema_guard.flagsmith import Registry
+
+    gate_open = threading.Event()
+
+    class SlowClient:
+        calls = 0
+
+        def projects(self):
+            SlowClient.calls += 1
+            if SlowClient.calls > 1:
+                gate_open.wait(5)   # the second load is slow
+            return [{"id": 1}]
+
+        def features(self, pid):
+            return [{"id": 8, "name": "c", "metadata": [{"id": 1, "field_value": json.dumps(SCHEMA)}]}]
+
+    reg = Registry(SlowClient(), ttl=0.01, background=True)
+    assert reg.get(8).name == "c"            # first load is synchronous
+    time.sleep(0.05)
+    t = time.monotonic()
+    assert reg.get(8).name == "c"            # stale: answered from cache at once
+    assert time.monotonic() - t < 0.5
+    gate_open.set()

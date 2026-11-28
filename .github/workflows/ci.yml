@@ -24,5 +24,9 @@ jobs:
           export SG_LIVE=1 SG_FLAGSMITH=http://localhost:8001 SG_GATE=http://localhost:8000
           export SG_API_KEY=$(python3 -c "import json;print(json.load(open('demo/.state.json'))['master_api_key'])")
           uv run pytest tests/test_live.py -q
+      - name: Dashboard tests in a real browser
+        run: |
+          uv run --with playwright python -m playwright install --with-deps chromium
+          SG_DASHBOARD=1 uv run --with playwright pytest tests/test_dashboard.py -q
       - if: failure()
         run: docker compose -f demo/docker-compose.yml logs --tail 200

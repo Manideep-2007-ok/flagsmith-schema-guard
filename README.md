@@ -205,6 +205,9 @@ smaller blast radius, but it is the same kind of failure.
   imports are caught afterwards by `scan` and Feature Health, not prevented.
 - Schemas are recognised by content (a JSON object with `"$schema"` in the flag's metadata), because
   Flagsmith 2.295.2 returns HTTP 500 when an API key lists metadata field names.
+- The guard caches schemas for `SCHEMA_GUARD_CACHE_SECONDS` and reloads them in the background, so a
+  schema saved straight to Flagsmith (not through the guard) applies within that time. Measured on the
+  demo with 1,000 extra flags: a guarded write took about 0.5 s against 0.36 s direct.
 - Change requests (approval before publishing) are not in the open-source build, so the check happens on save.
 - Tested on Flagsmith 2.295.2. A write route added in a later version would pass unchecked until it is
   added here; `tests/test_live.py` is the thing to run after upgrading.

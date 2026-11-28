@@ -98,9 +98,23 @@
   }
 
   var C = { ok: '#30a46c', bad: '#e5484d', muted: '#8b8d98' };
-  function featureId() {
+  // Which flag an editor belongs to: the feature panel has ?feature=<id>; identity pages only show
+  // the name in the panel title ("Edit User Feature:<name>"), so send the project id and the name.
+  function target(ed) {
     var m = /[?&]feature=(\d+)/.exec(location.search);
-    return m ? m[1] : null;
+    if (m) return { feature: Number(m[1]) };
+    var proj = /\/project\/(\d+)\//.exec(location.pathname);
+    if (!proj) return null;
+    var n = ed.parentNode;
+    while (n && n !== document.body) {
+      var title = n.querySelector && n.querySelector('.modal-title');
+      if (title) {
+        var t = /Edit (?:User )?Feature:\s*(\S+)\s*$/.exec(title.textContent);
+        return t ? { project: Number(proj[1]), name: t[1] } : null;
+      }
+      n = n.parentNode;
+    }
+    return null;
   }
   function editorValue(ed) {
     var ta = ed.querySelector('textarea');
@@ -109,8 +123,8 @@
     return code ? code.textContent : null;
   }
 
-  function run(ed, line, fid, value) {
-    var key = fid + '\u0000' + value;
+  function run(ed, line, tgt, value) {
+    var key = JSON.stringify(tgt) + '\u0000' + value;
     if (line.__key === key) return;
     line.__key = key;
     clearTimeout(line.__timer);   // one timer per editor: a flag can have several editors open
@@ -118,7 +132,7 @@
       var h = { 'Content-Type': 'application/json' };
       if (auth) h.Authorization = auth;
       origFetch('/__schema-guard/check', { method: 'POST', headers: h,
-        body: JSON.stringify({ feature: Number(fid), value: value }) })
+        body: JSON.stringify(Object.assign({ value: value }, tgt)) })
         .then(function (r) {
           if (!r.ok) { line.__key = null; return null; }   // e.g. login header not seen yet: retry
           return r.json();
@@ -142,11 +156,11 @@
   }
 
   function scan() {
-    var fid = featureId();
-    if (!fid) return;
     var eds = document.querySelectorAll('.value-editor');
     for (var i = 0; i < eds.length; i++) {
       var ed = eds[i];
+      var tgt = target(ed);
+      if (!tgt) continue;
       var line = ed.nextElementSibling;
       if (!line || !line.hasAttribute('data-schema-guard')) {
         line = document.createElement('div');
@@ -158,7 +172,7 @@
         ed.parentNode.insertBefore(line, ed.nextSibling);
       }
       var v = editorValue(ed);
-      if (v !== null) run(ed, line, fid, v);
+      if (v !== null) run(ed, line, tgt, v);
     }
   }
   setInterval(scan, 400);

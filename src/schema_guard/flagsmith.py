@@ -104,14 +104,21 @@ class Guarded:
 
 
 class Registry:
-    """feature id -> schema, refreshed from Flagsmith at most every `ttl` seconds (and on demand)."""
+    """feature id -> schema, reloaded from Flagsmith when older than `ttl` seconds.
 
-    def __init__(self, client: Client, ttl: float = 5):
+    With background=True (the gate) a stale cache is served as is while one thread reloads it, so a
+    write never waits for Flagsmith to list every flag (about 1 s at 1,000 flags). `invalidate()`
+    reloads at once, so a schema saved through the gate applies to the very next write.
+    """
+
+    def __init__(self, client: Client, ttl: float = 5, background: bool = False):
         self.client = client
         self.ttl = ttl
+        self.background = background
         self._lock = threading.Lock()
         self._by_id: dict[int, Guarded] = {}
         self._at = 0.0
+        self._loading = False
 
     def refresh(self) -> None:
         by_id: dict[int, Guarded] = {}
@@ -124,15 +131,33 @@ class Registry:
             self._by_id, self._at = by_id, time.monotonic()
 
     def invalidate(self) -> None:
+        self.refresh()
+
+    def _fresh(self) -> None:
+        if time.monotonic() - self._at <= self.ttl:
+            return
+        if not self.background or self._at == 0.0:
+            self.refresh()
+            return
         with self._lock:
-            self._at = 0.0
+            if self._loading:
+                return
+            self._loading = True
+
+        def load() -> None:
+            try:
+                self.refresh()
+            except Exception:
+                pass   # keep serving the last good copy; the next write tries again
+            finally:
+                self._loading = False
+
+        threading.Thread(target=load, name="schema-guard-registry", daemon=True).start()
 
     def get(self, feature_id: int) -> Guarded | None:
-        if time.monotonic() - self._at > self.ttl:
-            self.refresh()
+        self._fresh()
         return self._by_id.get(int(feature_id))
 
     def all(self) -> list[Guarded]:
-        if time.monotonic() - self._at > self.ttl:
-            self.refresh()
+        self._fresh()
         return list(self._by_id.values())

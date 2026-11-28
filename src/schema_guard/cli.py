@@ -44,7 +44,7 @@ def cmd_serve(args) -> int:
     upstream = args.upstream or os.environ.get("SCHEMA_GUARD_UPSTREAM") or os.environ.get("FLAGSMITH_API_URL") \
         or "http://localhost:8000"
     client = client_from_env(upstream)
-    registry = Registry(client, ttl=float(os.environ.get("SCHEMA_GUARD_CACHE_SECONDS", "5")))
+    registry = Registry(client, ttl=float(os.environ.get("SCHEMA_GUARD_CACHE_SECONDS", "5")), background=True)
     registry.refresh()
     allow = os.environ.get("SCHEMA_GUARD_ALLOW_IMPORTS", "") in ("1", "true", "yes")
     every = float(os.environ.get("SCHEMA_GUARD_SCAN_SECONDS", "0"))
