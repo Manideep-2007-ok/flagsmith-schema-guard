@@ -189,8 +189,9 @@ dry-run it with `schema-guard check`, show the person a before/after and wait fo
 with the Flagsmith CLI and read it back. When the request itself breaks the schema (GBP above), the
 agent explains what the schema allows and why, instead of loosening it.
 
-We ran three realistic requests against the demo with and without the skill. With it, 12 of 12 checks
-passed and tasks took 62 s on average; without it, 10 of 12 and 100 s. The miss that matters: asked to
+We ran three realistic requests with and without the skill, twice (the second time on a fresh clone).
+Both times: with it, 12 of 12 checks passed and tasks took about 60 s on average; without it, 10 of 12
+and about 100 s. The miss that matters: asked to
 "add upi for the wholesale segment in prod", the agent without the skill changed Production without
 asking. Details in [`docs/skill-eval.md`](docs/skill-eval.md).
 
@@ -218,8 +219,9 @@ smaller blast radius, but it is the same kind of failure.
 - The guard caches schemas and never checks a write against a copy older than
   `SCHEMA_GUARD_CACHE_SECONDS`, so a schema saved straight to Flagsmith (not through the guard)
   applies within that time. A background thread reloads the copy every half of that, so writes do not
-  wait for the reload; the cost is one listing of every flag per reload. Measured on the demo with
-  1,000 extra flags: a guarded write took about 0.5 s against 0.36 s direct.
+  wait for the reload; the cost is one listing of every flag per reload. Measured on a fresh clone
+  with 1,004 flags, 30 writes each: a guarded write took a median 0.42 s against 0.22 s direct, and a
+  bad write was still refused.
 - Change requests (approval before publishing) are not in the open-source build, so the check happens on save.
 - Tested on Flagsmith 2.295.2. A write route added in a later version would pass unchecked until it is
   added here; `tests/test_live.py` is the thing to run after upgrading.
@@ -234,7 +236,7 @@ SG_LIVE=1 SG_FLAGSMITH=http://localhost:8001 SG_GATE=http://localhost:8000 \
   SG_API_KEY=$(python3 -c "import json;print(json.load(open('demo/.state.json'))['master_api_key'])") \
   uv run pytest tests/test_live.py           # against a real Flagsmith
 uv run --with playwright python -m playwright install chromium
-SG_DASHBOARD=1 uv run --with playwright pytest tests/test_dashboard.py   # the dashboard, in a browser
+SG_DASHBOARD=1 uv run --with playwright python -m pytest tests/test_dashboard.py   # the dashboard, in a browser
 ```
 
 BSD-3-Clause, the same license as Flagsmith.

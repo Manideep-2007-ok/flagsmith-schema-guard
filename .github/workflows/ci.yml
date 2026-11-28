@@ -27,6 +27,6 @@ jobs:
       - name: Dashboard tests in a real browser
         run: |
           uv run --with playwright python -m playwright install --with-deps chromium
-          SG_DASHBOARD=1 uv run --with playwright pytest tests/test_dashboard.py -q
+          SG_DASHBOARD=1 uv run --with playwright python -m pytest tests/test_dashboard.py -q
       - if: failure()
         run: docker compose -f demo/docker-compose.yml logs --tail 200

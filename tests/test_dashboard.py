@@ -2,7 +2,7 @@
 
 Runs only with SG_DASHBOARD=1 and Playwright installed:
     uv run --with playwright python -m playwright install chromium
-    SG_DASHBOARD=1 uv run --with playwright pytest tests/test_dashboard.py
+    SG_DASHBOARD=1 uv run --with playwright python -m pytest tests/test_dashboard.py
 SG_CHROMIUM=/usr/bin/chromium uses an installed Chromium instead.
 """
 
