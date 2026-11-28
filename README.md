@@ -18,7 +18,7 @@ checkout breaks a second later. Flagsmith users have asked for validation since 
 | Hackathon | WeMakeDevs × Flagsmith "Toggle Wars": Track 03 (build on open-source Flagsmith), Track 04 (agent skill) |
 | Runs on | Flagsmith 2.295.2, open source, self-hosted. Free plan, no Enterprise features |
 | Try it | `./demo/up.sh` (Docker only), then `./demo/try.sh` |
-| Tests | 15 tests against a live Flagsmith (every write path, run in CI), 36 offline tests |
+| Tests | Run in CI against a real Flagsmith: every write path (15 tests) and the dashboard in a browser (2). Plus 37 offline tests |
 | Agent skill | [`skills/flagsmith-safe-config-change`](skills/flagsmith-safe-config-change/SKILL.md) |
 
 ![Checking a value as you type in the Flagsmith dashboard](docs/live-check.png)
@@ -32,8 +32,8 @@ You need Docker.
 ```
 
 That starts Flagsmith 2.295.2, puts Schema Guard in front of it, and seeds an "Acme" organisation with
-four remote-config flags (one written in YAML), a segment override and an identity override, each flag with a schema. It
-also starts Acme Coffee, a small shop that reads its checkout settings with the official Flagsmith
+four remote-config flags (one written in YAML), a segment override and an identity override, each flag
+with a schema. It also starts Acme Coffee, a small shop that reads its checkout settings with the official Flagsmith
 Python SDK.
 
 | Address | What it is |
@@ -68,12 +68,12 @@ flowchart LR
     H --> F
 ```
 
-Schema Guard is a small reverse proxy (Python, standard library plus `jsonschema`) that sits where
+Schema Guard is a small reverse proxy (Python: the standard library, `jsonschema` and `pyyaml`) that sits where
 people and tools reach Flagsmith's admin API and dashboard. Your apps' SDKs keep talking to Flagsmith
 directly.
 
 1. **The schema lives on the flag.** `schema-guard set checkout_config schema.json` stores the schema
-   in the flag's metadata (custom fields), so Flagsmith's audit log records it and exports carry it.
+   in the flag's metadata (custom fields), so it lives in Flagsmith with the flag, not in a side file.
    Before saving, `set` checks every value the flag serves today, in every environment, override and
    variant, and refuses a schema that live values already break.
 2. **Every write is checked.** The guard knows each route that can store a flag value (table below),
@@ -90,6 +90,8 @@ directly.
    Flagsmith's Feature Health: the flag shows as Unhealthy, with the bad values listed, and turns
    Healthy again once they are fixed.
 
+![A flag marked Unhealthy in Flagsmith's Feature Health by Schema Guard](docs/feature-health.png)
+
 If the guard cannot tell which flag a write belongs to, or something inside it fails, it refuses the
 write rather than guess.
 
@@ -104,13 +106,13 @@ nothing stored) and a good value (stored) through the guard to a real Flagsmith 
 | `PATCH` same route, raw and typed values | API |
 | `PATCH /api/__future__/environments/{key}/features/{id}/`, environment default | Flagsmith CLI v2 `flag update` |
 | same route, `segment_overrides` | Flagsmith CLI v2 `--segment` |
-| identity feature states, create and update | dashboard, CLI `--identifier` |
+| identity feature states, create and update | dashboard identity overrides, API |
 | `POST /environments/{key}/featurestates/` with `feature_segment` | dashboard segment overrides |
 | `/features/{id}/create-segment-override/` | dashboard |
 | v2 versions: create, and edit a version's feature state | environments with feature versioning |
 | multivariate options, create and update | dashboard variants |
 | feature create with `initial_value`, and with a broken schema | dashboard, API |
-| file and LaunchDarkly imports | refused while any flag has a schema (`SCHEMA_GUARD_ALLOW_IMPORTS=1` lets them through; run `scan` after) |
+| LaunchDarkly import (file imports are refused the same way; unit-tested) | refused while any flag has a schema (`SCHEMA_GUARD_ALLOW_IMPORTS=1` lets them through; run `scan` after) |
 | reads, and flags without a schema | pass untouched |
 
 ## Using it on your own Flagsmith
@@ -149,7 +151,8 @@ schema describes the parsed document. `schema-guard infer <flag> --format yaml` 
 | `check <flag> <value\|->` | dry-run a value; exit 1 if invalid | no |
 | `scan [--report-health]` | check every value every guarded flag serves; exit 1 if any are invalid; optionally report to Feature Health | only Feature Health events |
 
-All take `--project` and `--json`. Exit codes are 0 ok, 1 invalid, 2 error, so `scan` works as a CI step.
+Every command except `serve` takes `--project` (id or name) and `--json`. Exit codes are 0 ok, 1 invalid, 2 error, so
+`scan` works as a CI step.
 
 ### Settings
 
@@ -162,6 +165,7 @@ All take `--project` and `--json`. Exit codes are 0 ok, 1 invalid, 2 error, so `
 | `SCHEMA_GUARD_CACHE_SECONDS` | `5` | schema cache; a schema saved through the guard applies at once |
 | `SCHEMA_GUARD_SCAN_SECONDS` | `0` (off) | re-check every served value and report to Feature Health |
 | `SCHEMA_GUARD_ALLOW_IMPORTS` | off | let file imports through while flags are guarded |
+| `SCHEMA_GUARD_PROJECT` | all | limit the periodic scan to one project |
 
 ## How Flagsmith is used
 
@@ -173,6 +177,7 @@ All take `--project` and `--json`. Exit codes are 0 ok, 1 invalid, 2 error, so `
 | Feature Health, webhook provider | flags serving invalid values show as Unhealthy, with the reasons |
 | Organisation API keys | how the guard reads flags and schemas |
 | Flagsmith CLI v2 | works through the guard unchanged and prints the guard's reason on a refusal |
+| Dashboard value editors (environment, segment and identity) | the rules and a live check appear under each one |
 | Python SDK | how the demo shop reads its config |
 
 ## Agent skill (Track 04)
@@ -181,16 +186,20 @@ All take `--project` and `--json`. Exit codes are 0 ok, 1 invalid, 2 error, so `
 change remote config the careful way: read the schema and the current value, make the smallest edit,
 dry-run it with `schema-guard check`, show the person a before/after and wait for a yes, then write
 with the Flagsmith CLI and read it back. When the request itself breaks the schema (GBP above), the
-agent explains what the schema allows and why, instead of loosening it. Results of running it against
-the demo, with and without the skill, are in [`docs/skill-eval.md`](docs/skill-eval.md).
+agent explains what the schema allows and why, instead of loosening it.
+
+We ran three realistic requests against the demo with and without the skill. With it, 12 of 12 checks
+passed and tasks took 62 s on average; without it, 10 of 12 and 100 s. The miss that matters: asked to
+"add upi for the wholesale segment in prod", the agent without the skill changed Production without
+asking. Details in [`docs/skill-eval.md`](docs/skill-eval.md).
 
 ## Why build this
 
 LaunchDarkly (since June 2026), Statsig and AWS AppConfig validate remote config against a schema.
 GrowthBook does on its Enterprise plan. Unleash closed its request
 ([Unleash/unleash#4350](https://github.com/Unleash/unleash/issues/4350)) and ConfigCat checks JSON syntax
-only. No open-source flag server does it, and Flagsmith has no hook that runs before a value is saved,
-so the check has to sit in front.
+only. None of the open-source flag servers we looked at validates values against a schema, and
+Flagsmith has no hook that runs before a value is saved, so the check has to sit in front.
 
 Bad config is behind some of the largest recent outages. Cloudflare's 18 November 2025 outage began with
 a generated feature file that doubled past a limit its proxy assumed
@@ -221,6 +230,8 @@ uv run pytest tests/test_units.py            # offline
 SG_LIVE=1 SG_FLAGSMITH=http://localhost:8001 SG_GATE=http://localhost:8000 \
   SG_API_KEY=$(python3 -c "import json;print(json.load(open('demo/.state.json'))['master_api_key'])") \
   uv run pytest tests/test_live.py           # against a real Flagsmith
+uv run --with playwright python -m playwright install chromium
+SG_DASHBOARD=1 uv run --with playwright pytest tests/test_dashboard.py   # the dashboard, in a browser
 ```
 
 BSD-3-Clause, the same license as Flagsmith.
