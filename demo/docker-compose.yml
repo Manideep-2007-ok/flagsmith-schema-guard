@@ -1,0 +1,98 @@
+# Schema Guard demo: Flagsmith 2.295.2, the guard in front of it, and a shop that reads its config.
+#   http://localhost:8000  Flagsmith dashboard + API, through Schema Guard   (the door everyone uses)
+#   http://localhost:8001  Flagsmith directly, no guard                       (to show what goes wrong)
+#   http://localhost:8090  the shop
+# Secrets here are for a throwaway local install only.
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*'
+  FLAGSMITH_DOMAIN: localhost:${GUARD_PORT:-8000}
+  DJANGO_SECRET_KEY: schema-guard-local-demo-only
+  TASK_RUN_METHOD: TASK_PROCESSOR
+
+x-flagsmith-image: &flagsmith-image docker.flagsmith.com/flagsmith/flagsmith:${FLAGSMITH_VERSION:-2.295.2}
+
+name: schema-guard-demo
+
+volumes:
+  pgdata:
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d flagsmith -U postgres']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 20s
+
+  migrate-db:
+    image: *flagsmith-image
+    command: [migrate]
+    environment: *flagsmith-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  flagsmith:
+    image: *flagsmith-image
+    command: [serve]
+    environment: *flagsmith-env
+    ports:
+      - '${FLAGSMITH_DIRECT_PORT:-8001}:8000'
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  flagsmith-task-processor:
+    image: *flagsmith-image
+    command: [run-task-processor]
+    environment: *flagsmith-env
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  # Seeds the demo org, flags and schemas, then exits. Writes demo/.demo.env for the services below.
+  seed:
+    build: ..
+    profiles: [seed]
+    entrypoint: [python, /demo/seed.py]
+    environment:
+      FLAGSMITH_API_URL: http://flagsmith:8000
+      GUARD_PORT: ${GUARD_PORT:-8000}
+    volumes:
+      - .:/demo
+    user: '${UID:-1000}'
+
+  guard:
+    build: ..
+    env_file:
+      - path: .demo.env
+        required: false
+    environment:
+      SCHEMA_GUARD_UPSTREAM: http://flagsmith:8000
+      FLAGSMITH_API_URL: http://flagsmith:8000
+      SCHEMA_GUARD_SCAN_SECONDS: '10'
+    ports:
+      - '${GUARD_PORT:-8000}:8080'
+    depends_on:
+      - flagsmith
+
+  shop:
+    build: ./shop
+    env_file:
+      - path: .demo.env
+        required: false
+    environment:
+      FLAGSMITH_API_URL: http://flagsmith:8000/api/v1/
+    ports:
+      - '${SHOP_PORT:-8090}:8090'
+    depends_on:
+      - flagsmith

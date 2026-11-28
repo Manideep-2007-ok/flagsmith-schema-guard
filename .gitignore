@@ -5,3 +5,4 @@ __pycache__/
 *.env
 demo/.state.json
 .pytest_cache/
+demo/.demo.env

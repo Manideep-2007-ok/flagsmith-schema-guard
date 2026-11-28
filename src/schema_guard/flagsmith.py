@@ -20,19 +20,21 @@ class FlagsmithError(Exception):
 class Client:
     """Talks to Flagsmith's admin API with an organisation API key."""
 
-    def __init__(self, base_url: str, api_key: str, timeout: float = 15):
+    def __init__(self, base_url: str, api_key: str | None, timeout: float = 15, scheme: str = "Api-Key"):
         self.base = base_url.rstrip("/")
         if self.base.endswith("/api/v1"):
             self.base = self.base[: -len("/api/v1")]
         self.key = api_key
+        self.scheme = scheme   # "Token" for a dashboard login token
         self.timeout = timeout
 
     def request(self, method: str, path: str, body: object | None = None) -> tuple[int, object]:
         url = path if path.startswith("http") else f"{self.base}/{path.lstrip('/')}"
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": f"Api-Key {self.key}", "Accept": "application/json",
-            "Content-Type": "application/json"})
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if self.key:
+            headers["Authorization"] = f"{self.scheme} {self.key}"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 raw, code = r.read(), r.status
